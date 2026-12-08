@@ -2,7 +2,7 @@
 
 A Snakemake pipeline for primary quality contol and phylogenetic analysis of protein sequences and their AlphaFold3 structures
 
-## What the current version of pipline does:**
+## What the current version of pipline does:
 **Amino acid sequences:**
 - combines the *.fasta sequences into one file, if they were given as separate files
 - multiple sequence alignment (MAFFT)
