@@ -1,17 +1,64 @@
-# phylogenetic QC pipeline
-current version can take your protein sequences in *.fasta format and produce:
-- combined file (if the sequences were in separate files)
-- alignment (using mafft)
-- alignment statistics
-- phylogenetic tree (using IQ-TREE2)\
-- json files with/without custom msa for AlphaFold3 web
-	- if you have a sequence set that you want to use as msa, place all the sequences in one *.fasta file and in data/af3_msa
-	- if you dont have sequence set that you want to use as custom msa, the msa can be create from all the amino acid sequences placed in input
-- pick the best structure replicate produced by AlphaFold3 
+# Phylogenetic QC pipeline
 
-input:
-- if you have separate *.fasta files place them in: data/aa_sep
-- if you have one *.fasta file with multiple protein sequences place them in: data/aa_cat
-- folded AlphaFold3 structures should be manually placed in data/structures/<set_name>/<folders_with_different_proteins>
+A Snakemake pipeline for primary quality contol and phylogenetic analysis of protein sequences and their AlphaFold3 structures
+
+## What the current version of pipline does:**
+**Amino acid sequences:**
+- combines the *.fasta sequences into one file, if they were given as separate files
+- multiple sequence alignment (MAFFT)
+- alignment statistics (length, number of sequences, pairwise identity, identical sites, min/max sequence length), calculated with Biopython in the same way as in Geneious Prime
+- phylogenetic tree from the produced alignment (IQ-TREE2)
+- extracts full sequence names to `aa_full_names.txt`
+- JSON files for AlphaFold3 server, with or without custom MSA
+	- sequences to be used as custom MSA should be placed in one *.fasta file in `data/af3_msa`
+	- if `data/af3_msa` has no FASTA file, the MSA is made from the input amino acid sequences
+
+**Structures:**
+- picks the best AlphaFold3 replicate of each protein based on highest mean pLDDT of the Cα atoms
+- extracts chainA of each best structure
+- structural alignment of the chainA structures using the 3Di alphabet (FoldMason)
+	- if amino acid input is enabled, sequence names in the alignment are replaced with the full names from `aa_full_names.txt`
+- phylogenetic tree of the 3Di alignment (IQ-TREE 3) with the Q.3Di.AF substitution matrix (+G4)
+
+## Data
+
+Input files go in `data/`. Paths are relative to the repository folder.
+
+| What | Where |
+|---|---|
+| Separate `*.fasta` files, one per protein | `data/aa_sep/` |
+| One `*.fasta` file with several protein sequences | `data/aa_cat/`|
+| Optional: sequences for AlphaFold3 custom MSA (one `*.fasta` file) | `data/af3_msa/` |
+| AlphaFold3 structures (`*.cif`)<br> place the downloaded AlphaFold3 folder with proteins here:    | `data/structures/` |
+| 3Di substitution matrix | `data/substitution_matrix/Q.3Di.AF` |
+
+Important:
+- AlphaFold3 structures have to be predicted by you (for example with the JSON files this pipeline writes to `results/af3/`, submitted on the AlphaFold Server) and placed in `data/structures/` manually
+- The Q.3Di.AF matrix is from Garg, S. G., & Hochberg, G. K. A. (2025). A general substitution matrix for structural phylogenetics. *Molecular Biology and Evolution*, 42(6), msaf124. https://doi.org/10.1093/molbev/msaf124. It can be downloaded from https://edmond.mpg.de/api/access/datafile/311466
+
+## How to run:
+1. Clone the repository and go to project folder
+   ```
+   git clone git clone https://github.com/<your-username>/2026_FF_Student_Projects.git
+   cd 2026_FF_Student_Projects/Ausrine_Zvirblyte
+   ```
+2. Download Snakemake (this pipeline was tested with 9.27.1 version but it should also work with older ones) with conda/mamba. All other packages will be automatically by Snakemake
+   ```
+   conda create -n snakemake -c conda-forge -c bioconda snakemake
+   conda activate snakemake
+   ```
+3. Place input files in `data` as described
+4. Open `configs/config.yaml` and configure the pipeline by enabling/disabling rules
+5. Run dry run to check what rules will be run
+   ```
+   snakemake -n -p --cores <number of max cores you want snakemake to use> --use-conda
+   ```
+6. Run pipeline
+   ```
+   snakemake --cores 8 --use-conda 
+   ```
+
+## Results:
+full description coming soon
 
 Github repository was structured based on Miglės BacPhylo and <a href="https://slides.com/johanneskoester/snakemake-tutorial#/60" > Snakemakes provided slides </a>
