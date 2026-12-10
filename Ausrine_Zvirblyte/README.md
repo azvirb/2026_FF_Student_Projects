@@ -4,7 +4,7 @@ A Snakemake pipeline for primary quality contol and phylogenetic analysis of pro
 
 ## What the current version of pipline does:
 **Amino acid sequences:**
-- combines the *.fasta sequences into one file, if they were given as separate files
+- combines the *.fasta sequences into one file (if they were given as separate files)
 - multiple sequence alignment (MAFFT)
 - alignment statistics (length, number of sequences, pairwise identity, identical sites, min/max sequence length), calculated with Biopython in the same way as in Geneious Prime
 - phylogenetic tree from the produced alignment (IQ-TREE2)
@@ -21,8 +21,8 @@ A Snakemake pipeline for primary quality contol and phylogenetic analysis of pro
 - phylogenetic tree of the 3Di alignment (IQ-TREE 3) with the Q.3Di.AF substitution matrix (+G4)
 
 ## Data
-
 Input files go in `data/`. Paths are relative to the repository folder.
+Currently uploaded input sequences are either from NCBI or assembled by me. Uploaded structures were predicted with AlphaFold3.
 
 | What | Where |
 |---|---|
@@ -59,6 +59,6 @@ Important:
    ```
 
 ## Results:
-full description coming soon
+coming soon
 
 Github repository was structured based on Miglės BacPhylo and <a href="https://slides.com/johanneskoester/snakemake-tutorial#/60" > Snakemakes provided slides </a>
