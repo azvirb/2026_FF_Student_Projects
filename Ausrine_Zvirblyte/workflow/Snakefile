@@ -5,26 +5,43 @@ from snakemake.logging import logger
 
 configfile: "configs/config.yaml"
 
+
+#DIRECTORIES, CONFIGS AND SHARED HELPERS
+
 INPUT_DIR = config["input_dir"]
 OUTPUT_DIR = config["output_dir"]
 
+#amino acids
 aa_config = config["inputs"]["amino_acids"]
 aln_config = config["amino_acids"]["alignment"]
 mafft_config = aln_config["mafft"]
-tree_config = aln_config["tree"]#config["amino_acids"]["tree"]
+tree_config = aln_config["tree"]
 iqtree_config = tree_config["iqtree"]
 af_config = config["amino_acids"]["alphafold_json"]
 
 run_aln = aa_config["enabled"] and aln_config["enabled"]
 run_tree = aa_config["enabled"] and tree_config["enabled"]
 run_af3 = aa_config["enabled"] and af_config["enabled"]
-run_struct = config["inputs"]["structures"]
-need_aa_fasta = run_aln or run_af3
+run_names = aa_config["enabled"]
+need_aa_fasta = run_aln or run_af3 or run_names
 
 mafft_threads = mafft_config.get("threads") or config["global_resources"]["default_threads"]
 
-if run_tree and not run_aln:
-    raise WorkflowError("amino_acids.tree requires amino_acids.alignment to be enabled")
+#structures and 3di
+run_struct = config["inputs"]["structures"]
+run_3di = False
+if run_struct:
+    a3di_config = config["structures"]["alignment_3di"]
+    run_3di = a3di_config["enabled"]
+    a3di_threads = a3di_config.get("threads") or config["global_resources"]["default_threads"]
+
+#3di tree
+tree3di_config = config["structures"].get("tree_3di", {}) if run_struct else {}
+run_tree_3di = run_struct and tree3di_config.get("enabled", False)
+
+#all pipeline targets collected here
+all_t = []
+
 
 def find_fasta(directory, required=True):
     files = []
@@ -35,6 +52,13 @@ def find_fasta(directory, required=True):
     return sorted(files)
 
 
+
+#AMINO ACIDS
+if run_tree and not run_aln:
+    raise WorkflowError("amino_acids.tree requires amino_acids.alignment to be enabled")
+
+
+#input sequences
 if need_aa_fasta:
     if aa_config["separate"] == aa_config["together"]:
         raise WorkflowError("Set exactly one of inputs.amino_acids.separate / together to true")
@@ -56,14 +80,8 @@ if need_aa_fasta:
         aa_fasta = together_files[0]
 
 
-#where MSAs for the alphafold json files come from
+#custom msa for af3
 if run_af3:
-    """
-    af3_dir = f"{OUTPUT_DIR}/amino_acids/alphafold_json"
-    af3_msa_dir = f"{OUTPUT_DIR}/amino_acids/af3_msa"
-    af3_pool = []
-    af3_msa = None
-    """ 
     af3_msa_dir = f"{OUTPUT_DIR}/af3/af3_msa"
     af3_dir = (
         f"{OUTPUT_DIR}/af3/af3_w_msa_json"
@@ -76,7 +94,7 @@ if run_af3:
     if af_config["custom_msa"]:
         af3_pool = find_fasta(f"{INPUT_DIR}/af3_msa", required=False)
         if af3_pool:
-            #sequences from data/af3_msa + input sequences, aligned with mafft
+            # sequences from data/af3_msa + input sequences, aligned with mafft
             af3_msa = f"{af3_msa_dir}/aligned.fasta"
         else:
             if not run_aln:
@@ -91,17 +109,10 @@ if run_af3:
             )
             af3_msa = f"{OUTPUT_DIR}/amino_acids/aligned.fasta"
 
-if run_struct:
-    struct_root = f"{INPUT_DIR}/structures"
-    if not os.path.isdir(struct_root):
-        raise WorkflowError(f"inputs.structures is true but '{struct_root}' does not exist")
-    #every folder in data/structures is one set of proteins
-    struct_sets = sorted(d for d in os.listdir(struct_root) if os.path.isdir(f"{struct_root}/{d}"))
-    if not struct_sets:
-        raise WorkflowError(f"No folders found in '{struct_root}'")
 
 
-all_t = []
+
+#targets
 if run_aln:
     all_t += [
         f"{OUTPUT_DIR}/amino_acids/aligned.fasta",
@@ -111,18 +122,11 @@ if run_tree:
     all_t.append(f"{OUTPUT_DIR}/amino_acids/tree/aa_tree.treefile")
 if run_af3:
     all_t.append(af3_dir)
-if run_struct:
-    for s in struct_sets:
-        all_t += [
-            f"{OUTPUT_DIR}/structures/{s}/best_structures",
-            f"{OUTPUT_DIR}/structures/{s}/best_struct_avg_plddt.txt",
-        ]
-
-rule all:
-    input:
-        all_t
+if run_names:
+    all_t.append(f"{OUTPUT_DIR}/amino_acids/aa_full_names.txt")
 
 
+#rules
 if need_aa_fasta:
     if aa_config["separate"]:
         rule concatenate_amino_acids:
@@ -134,6 +138,19 @@ if need_aa_fasta:
                 f"{OUTPUT_DIR}/logs/concatenate_amino_acids.log"
             shell:
                 "cat {input:q} > {output:q} 2> {log:q}"
+
+if run_names:
+    rule save_aa_names:
+        input:
+            aa_fasta
+        output:
+            f"{OUTPUT_DIR}/amino_acids/aa_full_names.txt"
+        log:
+            f"{OUTPUT_DIR}/logs/save_aa_names.log"
+        conda:
+            "envs/python.yaml"
+        script:
+            "scripts/save_aa_names.py"
 
 if run_aln:
     rule align_aa:
@@ -246,6 +263,83 @@ if run_af3:
             "scripts/make_af3_json.py"
 
 
+
+#STRUCTURES AND 3DI
+
+#input structures
+if run_struct:
+    struct_root = f"{INPUT_DIR}/structures"
+    if not os.path.isdir(struct_root):
+        raise WorkflowError(f"inputs.structures is true but '{struct_root}' does not exist")
+    # every folder in data/structures is one set of proteins
+    struct_sets = sorted(d for d in os.listdir(struct_root) if os.path.isdir(f"{struct_root}/{d}"))
+    if not struct_sets:
+        raise WorkflowError(f"No folders found in '{struct_root}'")
+
+if run_3di and a3di_config["tool"] != "foldmason":
+    raise WorkflowError(
+        f"structures.alignment_3di.tool '{a3di_config['tool']}' is not supported, use 'foldmason'"
+    )
+
+if run_tree_3di:
+    if not run_3di:
+        raise WorkflowError("structures.tree_3di requires structures.alignment_3di to be enabled")
+
+    iq3_config = tree3di_config["iqtree"]
+    matrix_dir = f"{INPUT_DIR}/substitution_matrix"
+
+    # substitution matrix: the file named in the config, or the only file in the folder
+    if iq3_config.get("matrix_file"):
+        matrix_path = f"{matrix_dir}/{iq3_config['matrix_file']}"
+    else:
+        matrix_files = sorted(f for f in glob.glob(f"{matrix_dir}/*") if os.path.isfile(f))
+        if len(matrix_files) != 1:
+            raise WorkflowError(
+                f"Expected one substitution matrix file in '{matrix_dir}', found {len(matrix_files)}: "
+                "set structures.tree_3di.iqtree.matrix_file"
+            )
+        matrix_path = matrix_files[0]
+    if not os.path.isfile(matrix_path):
+        raise WorkflowError(f"Substitution matrix '{matrix_path}' does not exist")
+
+    if matrix_path.lower().endswith((".nex", ".nexus")):
+        # NEXUS file: the model is defined by name in the file (iqtree -mdef)
+        with open(matrix_path) as handle:
+            nexus_models = re.findall(r"^\s*model\s+(\S+)\s*=", handle.read(), re.IGNORECASE | re.MULTILINE)
+        matrix_name = iq3_config.get("matrix_name") or (nexus_models[0] if len(nexus_models) == 1 else None)
+        if matrix_name is None or matrix_name not in nexus_models:
+            raise WorkflowError(
+                f"Set structures.tree_3di.iqtree.matrix_name to one of the models in '{matrix_path}': "
+                f"{', '.join(nexus_models) or 'none found'}"
+            )
+        tree3di_mdef = f"-mdef {shlex.quote(matrix_path)}"
+    else:
+        # PAML format file (like Q.3Di.AF): the file itself is the model (iqtree -m <file>)
+        matrix_name = matrix_path
+        tree3di_mdef = ""
+
+    # only the provided 3di matrix is used, with gamma rate heterogeneity (4 categories)
+    tree3di_model = f"{matrix_name}+G4"
+    tree3di_threads = iq3_config.get("threads") or config["global_resources"]["default_threads"]
+
+
+#targets
+if run_struct:
+    for s in struct_sets:
+        all_t += [
+            f"{OUTPUT_DIR}/structures/{s}/best_structures",
+            f"{OUTPUT_DIR}/structures/{s}/best_struct_avg_plddt.txt",
+        ]
+        if run_3di:
+            all_t += [
+                f"{OUTPUT_DIR}/structures/{s}/best_structures_chainA",
+                f"{OUTPUT_DIR}/structures/{s}/alignment/{s}_3di_alignment.fasta",
+            ]
+        if run_tree_3di:
+            all_t.append(f"{OUTPUT_DIR}/structures/{s}/tree/{s}_3di.treefile")
+
+
+#rules
 if run_struct:
     def replicate_files(wildcards):
         files = sorted(glob.glob(f"{INPUT_DIR}/structures/{wildcards.struct_set}/*/*.cif"))
@@ -269,3 +363,111 @@ if run_struct:
             "envs/python.yaml"
         script:
             "scripts/select_best_structures.py"
+
+if run_3di:
+    rule extract_chain_a:
+        wildcard_constraints:
+            struct_set="[^/]+"
+        input:
+            f"{OUTPUT_DIR}/structures/{{struct_set}}/best_structures"
+        output:
+            directory(f"{OUTPUT_DIR}/structures/{{struct_set}}/best_structures_chainA")
+        log:
+            f"{OUTPUT_DIR}/logs/extract_chain_a_{{struct_set}}.log"
+        params:
+            set_dir=lambda wildcards: f"{INPUT_DIR}/structures/{wildcards.struct_set}"
+        conda:
+            "envs/python.yaml"
+        script:
+            "scripts/extract_chain_a.py"
+
+    rule align_3di:
+        wildcard_constraints:
+            struct_set="[^/]+"
+        input:
+            f"{OUTPUT_DIR}/structures/{{struct_set}}/best_structures_chainA"
+        output:
+            fa_3di=f"{OUTPUT_DIR}/structures/{{struct_set}}/alignment/{{struct_set}}_3di.fa",
+            fa_aa=f"{OUTPUT_DIR}/structures/{{struct_set}}/alignment/{{struct_set}}_aa.fa"
+        log:
+            f"{OUTPUT_DIR}/logs/align_3di_{{struct_set}}.log"
+        params:
+            prefix=lambda wildcards, output: output.fa_aa.removesuffix("_aa.fa"),
+            extra=a3di_config.get("extra_args", "")
+        threads:
+            a3di_threads
+        conda:
+            "envs/foldmason.yaml"
+        shell:
+            """
+            tmp=$(mktemp -d)
+            trap 'rm -rf "$tmp"' EXIT
+            foldmason easy-msa {input:q} {params.prefix:q} "$tmp" --threads {threads} {params.extra} > {log:q} 2>&1
+            """
+
+    if run_names:
+        # accessions in the alignment are replaced by the full names in aa_full_names.txt
+        rule name_3di_alignment:
+            wildcard_constraints:
+                struct_set="[^/]+"
+            input:
+                aln=f"{OUTPUT_DIR}/structures/{{struct_set}}/alignment/{{struct_set}}_3di.fa",
+                names=f"{OUTPUT_DIR}/amino_acids/aa_full_names.txt"
+            output:
+                f"{OUTPUT_DIR}/structures/{{struct_set}}/alignment/{{struct_set}}_3di_alignment.fasta"
+            log:
+                f"{OUTPUT_DIR}/logs/name_3di_alignment_{{struct_set}}.log"
+            conda:
+                "envs/python.yaml"
+            script:
+                "scripts/rename_alignment.py"
+
+    else:
+        # no amino acid input, so there are no full names: the alignment is only copied
+        rule name_3di_alignment:
+            wildcard_constraints:
+                struct_set="[^/]+"
+            input:
+                f"{OUTPUT_DIR}/structures/{{struct_set}}/alignment/{{struct_set}}_3di.fa"
+            output:
+                f"{OUTPUT_DIR}/structures/{{struct_set}}/alignment/{{struct_set}}_3di_alignment.fasta"
+            shell:
+                "cp {input:q} {output:q}"
+
+if run_tree_3di:
+    rule tree_3di:
+        wildcard_constraints:
+            struct_set="[^/]+"
+        input:
+            aln=f"{OUTPUT_DIR}/structures/{{struct_set}}/alignment/{{struct_set}}_3di_alignment.fasta",
+            matrix=matrix_path
+        output:
+            f"{OUTPUT_DIR}/structures/{{struct_set}}/tree/{{struct_set}}_3di.treefile"
+        log:
+            f"{OUTPUT_DIR}/logs/tree_3di_{{struct_set}}.log"
+        params:
+            prefix=lambda wildcards, output: output[0].removesuffix(".treefile"),
+            mdef=tree3di_mdef,
+            model=tree3di_model,
+            seed=iq3_config["seed"],
+            bootstrap=(
+                f"-B {iq3_config['bootstrap']}" if iq3_config["bootstrap"] else ""
+            ),
+            alrt=f"-alrt {iq3_config['alrt']}" if iq3_config["alrt"] else "",
+            extra=iq3_config.get("extra_args", "")
+        threads:
+            tree3di_threads
+        conda:
+            "envs/iqtree3.yaml"
+        shell:
+            "iqtree3 -s {input.aln:q} -st AA {params.mdef} -m {params.model:q} "
+            "{params.bootstrap} {params.alrt} -seed {params.seed} "
+            "-T {threads} --prefix {params.prefix:q} -redo {params.extra} > {log:q} 2>&1"
+
+
+
+# TARGET RULE
+rule all:
+    default_target: True
+    input:
+        all_t
